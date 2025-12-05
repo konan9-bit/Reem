@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>سباق فَوّاش — لعبة سيارات خفيفة</title>
+  <style>
+    /* تصاميم خفيفة ومتجاوبة */
+    html,body{height:100%;margin:0;padding:0;font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;direction:rtl}
+    #gameWrap{display:flex;flex-direction:column;height:100vh;background:linear-gradient(#87CEEB,#0e6b9a)}
+    header{padding:8px 12px;color:#fff;display:flex;align-items:center;justify-content:space-between}
+    header h1{margin:0;font-size:18px}
+    #hud{display:flex;gap:10px;align-items:center}
+    button{background:#fff;border:0;padding:8px 10px;border-radius:8px;font-weight:600}
+    canvas{display:block;margin:auto;background:transparent;box-shadow:0 6px 18px rgba(0,0,0,0.25);border-radius:12px}
+    #controls{padding:10px;color:#fff;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center}
+    .pad{display:flex;gap:6px;align-items:center}
+    .dot{width:12px;height:12px;border-radius:50%;background:#fff}
+    #mobileBtns{display:none;gap:10px}
+    .mbtn{padding:12px 16px;border-radius:10px;background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.16)}
+    @media(max-width:900px){
+      canvas{width:95%;height:auto}
+      #mobileBtns{display:flex}
+    }
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <header>
+      <h1>سباق فَوّاش — تجربة سريعة ومتجاوبة</h1>
+      <div id="hud">
+        <div>السرعة: <span id="speed">0</span></div>
+        <div>النقاط: <span id="score">0</span></div>
+        <button id="startBtn">ابدأ</button>
+      </div>
+    </header>
+
+    <main style="flex:1;display:flex;align-items:center;justify-content:center;padding:12px">
+      <canvas id="game" width="1200" height="600"></canvas>
+    </main>
+
+    <div id="controls">
+      <div class="pad">مفاتيح: ← لليسار • → لليمين • مسافة للقفز/دفع</div>
+      <div id="mobileBtns">
+        <button class="mbtn" id="leftBtn">يمين</button>
+        <button class="mbtn" id="boostBtn">دفع</button>
+        <button class="mbtn" id="rightBtn">يسار</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // لعبة HTML5 Canvas - بسيطة ومرنة على المتصفحات
+  // ملاحظات: اللعبة مصممة لتكون "سريعة" مع عناصر شبيهة بألعاب التمرير الأفقي (Sonic-ish) لكن بسيارة.
+  // التحكم: لوحة مفاتيح + أزرار لمس للهواتف.
+  // افتح الملف في أي متصفح حديث (Chrome, Firefox, Edge, Safari) أو انسخه على صفحة ويب.
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const DPR = window.devicePixelRatio || 1;
+  function resizeCanvas(){
+    // نحافظ على النسبة لكن ندعم شاشات مختلفة
+    const w = Math.min(window.innerWidth - 40, 1400);
+    const h = Math.min(window.innerHeight - 160, 700);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * DPR);
+    canvas.height = Math.round(h * DPR);
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // حالة اللعبة
+  let running = false;
+  let lastTime = 0;
+  let score = 0;
+  let speed = 6; // سرعة العالم
+  const speedEl = document.getElementById('speed');
+  const scoreEl = document.getElementById('score');
+
+  // اللاعب (السيارة)
+  const player = {
+    x: 180,
+    y: 0,
+    w: 72,
+    h: 40,
+    vx: 0,
+    vy: 0,
+    onGround: false,
+    color: '#ffcc00',
+    boost: 0
+  };
+
+  // أرض ومنصات
+  const platforms = [];
+  const obstacles = [];
+  const coins = [];
+
+  // مولد مستوى بسيط: يولد تتابع من المنصات والعقبات
+  function generateChunk(offsetX){
+    // offsetX: بداية القطعة
+    let x = offsetX;
+    const chunkW = 2000; // طول القطعة
+    while(x < offsetX + chunkW){
+      // منصات بطول متغير
+      const pw = 120 + Math.random() * 250;
+      const ph = 12;
+      const py = canvas.height/2 + (Math.random()*140 - 70);
+      platforms.push({x, y:py, w:pw, h:ph});
+      // أحياناً عمل عملات
+      if(Math.random() < 0.6){
+        const cnt = 3 + Math.floor(Math.random()*6);
+        for(let i=0;i<cnt;i++){
+          coins.push({x: x + 40 + i*40, y: py - 36 - (i%2)*8, r:8, taken:false});
+        }
+      }
+      // أحياناً عقبة
+      if(Math.random() < 0.35){
+        obstacles.push({x: x + pw - 20 + Math.random()*40, y: py - 28, w:24, h:28});
+      }
+      x += pw + 80 + Math.random()*220;
+    }
+  }
+
+  // نجهز أول 3 قطع
+  for(let i=0;i<3;i++) generateChunk(i*2000);
+
+  // كاميرا تتحرك مع العالم
+  const camera = {x:0};
+
+  // فيزياء بسيطة
+  const GRAV = 0.8;
+  function update(dt){
+    // زيادة صعوبة تدريجياً
+    speed += 0.0008 * dt; // يزداد مع الوقت
+    // حساب السرعة المعروضة
+    speedEl.textContent = Math.round(speed*10);
+
+    // سرعة اللاعب الأفقية تعتمد على "world speed" + دفعات
+    const baseWorld = speed;
+    player.vx = baseWorld + player.boost;
+
+    // حركة رأسية
+    player.vy += GRAV;
+    player.y += player.vy;
+    player.x += player.vx;
+
+    // تفاعل مع المنصات
+    player.onGround = false;
+    for(const p of platforms){
+      if(player.x + player.w > p.x && player.x < p.x + p.w){
+        // فقط إذا أسفل قليلاً
+        const pyTop = p.y - player.h/2;
+        if(player.y + player.h > p.y - 6 && player.y + player.h < p.y + 20 && player.vy >= 0){
+          player.y = p.y - player.h;
+          player.vy = 0;
+          player.onGround = true;
+        }
+      }
+    }
+
+    // اصطدام بالعقبات
+    for(const ob of obstacles){
+      if(player.x + player.w > ob.x && player.x < ob.x + ob.w && player.y + player.h > ob.y){
+        // اصطدام -> خسارة نقاط / تصادم
+        score = Math.max(0, score - 50);
+        // ندفع اللاعب شوي للخلف
+        player.x -= 140;
+        player.vx = 0;
+      }
+    }
+
+    // جمع العملات
+    for(const c of coins){
+      if(!c.taken){
+        const cx = c.x; const cy=c.y; const r=c.r;
+        if(player.x + player.w/2 > cx - r && player.x < cx + r && player.y < cy + r){
+          c.taken = true; score += 10; }
+      }
+    }
+
+    // كاميرا تتبع
+    camera.x = player.x - 180;
+
+    // إذا قربنا من نهاية المولّد نولد قطعة جديدة
+    const maxX = Math.max(...platforms.map(p=>p.x+p.w));
+    if(maxX - camera.x < 3000){
+      generateChunk(maxX + 200);
+    }
+
+    // تنظيف عناصر قديمة (تحسين الأداء)
+    while(platforms.length && platforms[0].x + platforms[0].w < camera.x - 600) platforms.shift();
+    while(obstacles.length && obstacles[0].x < camera.x - 600) obstacles.shift();
+    while(coins.length && coins[0].x < camera.x - 600) coins.shift();
+
+    // نقاط مع الزمن
+    score += Math.round(0.02 * dt * speed);
+    scoreEl.textContent = Math.floor(score);
+
+    // تراجع الدفعة بالتدريج
+    if(player.boost > 0) player.boost = Math.max(0, player.boost - 0.02 * dt);
+  }
+
+  // رسم المشهد
+  function draw(){
+    const W = canvas.width / DPR; const H = canvas.height / DPR;
+    // خلفية بسيطة مع طبقات
+    ctx.clearRect(0,0,W,H);
+
+    // سما سحابية
+    ctx.fillStyle = '#bfe9ff';
+    ctx.fillRect(0,0,W,H/2);
+
+    // تلال بعيدة
+    ctx.save();
+    ctx.translate(-camera.x*0.2, H*0.35);
+    for(let i=-2;i<8;i++){
+      ctx.beginPath(); ctx.ellipse(i*420, 120, 260, 120, 0, 0, Math.PI*2);
+      ctx.fillStyle = '#105f73'; ctx.fill();
+    }
+    ctx.restore();
+
+    // طريق / أرض
+    ctx.fillStyle = '#2b2b2b';
+    ctx.fillRect(0,H-90,W,90);
+
+    // رسم منصات
+    ctx.fillStyle = '#6b4f2a';
+    for(const p of platforms){
+      const rx = Math.round(p.x - camera.x);
+      ctx.fillRect(rx, p.y, p.w, p.h);
+      // تظليل
+      ctx.fillStyle = '#7f5934';
+      ctx.fillRect(rx, p.y, p.w, 4);
+      ctx.fillStyle = '#6b4f2a';
+    }
+
+    // عقبات
+    ctx.fillStyle = '#8b0000';
+    for(const ob of obstacles){
+      const rx = ob.x - camera.x;
+      ctx.fillRect(rx, ob.y, ob.w, ob.h);
+    }
+
+    // عملات
+    for(const c of coins){
+      if(c.taken) continue;
+      const rx = c.x - camera.x; const ry = c.y;
+      ctx.beginPath(); ctx.arc(rx, ry, c.r, 0, Math.PI*2);
+      ctx.fillStyle = '#ffd700'; ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.stroke();
+    }
+
+    // سيارة اللاعب
+    const px = player.x - camera.x; const py = player.y;
+    // ظل
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.ellipse(px+player.w/2, py+player.h+10, 40, 14, 0,0,Math.PI*2); ctx.fill();
+    // جسم السيارة
+    ctx.fillStyle = player.color; ctx.fillRect(px, py, player.w, player.h);
+    // شبابيك
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(px+10,py+6,player.w-36, player.h-18);
+    // عجلات
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(px+16,py+player.h,10,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(px+player.w-16,py+player.h,10,0,Math.PI*2); ctx.fill();
+
+    // مؤثرات السرعة - خطوط حركة
+    const trailCount = Math.min(16, Math.round(speed*1.2));
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth=2;
+    for(let i=0;i<trailCount;i++){
+      const tx = (i*40 + (Date.now()%1000)*0.06) % (W+200) - 60;
+      ctx.beginPath(); ctx.moveTo(tx, H-60); ctx.lineTo(tx+18, H-60 - (i%3)*8); ctx.stroke();
+    }
+  }
+
+  // حلقة اللعبة
+  function loop(time){
+    if(!running) return;
+    const dt = Math.min(40, time - lastTime);
+    update(dt);
+    draw();
+    lastTime = time;
+    requestAnimationFrame(loop);
+  }
+
+  // تحكمات
+  const keys = {};
+  window.addEventListener('keydown', e=>{ keys[e.code]=true; if(e.code==='Space'){ if(player.onGround){ player.vy = -14; } e.preventDefault(); } });
+  window.addEventListener('keyup', e=>{ keys[e.code]=false; });
+
+  // الزيادة عند الضغط على السهم اليمين
+  function checkInput(dt){
+    if(keys['ArrowRight']){ player.boost = Math.min(6, player.boost + 0.12 * dt/16); }
+    if(keys['ArrowLeft']){ player.x -= 3; }
+    // زر القفز
+    if(keys['Space'] && player.onGround){ player.vy = -14; }
+  }
+
+  // نربط الفحص في الحلقة الرئيسية
+  const originalUpdate = update;
+  update = function(dt){ checkInput(dt); originalUpdate(dt); };
+
+  // أزرار اللمس للهاتف
+  document.getElementById('leftBtn').addEventListener('touchstart', ()=>{ keys['ArrowLeft']=true; });
+  document.getElementById('leftBtn').addEventListener('touchend', ()=>{ keys['ArrowLeft']=false; });
+  document.getElementById('rightBtn').addEventListener('touchstart', ()=>{ keys['ArrowRight']=true; });
+  document.getElementById('rightBtn').addEventListener('touchend', ()=>{ keys['ArrowRight']=false; });
+  document.getElementById('boostBtn').addEventListener('touchstart', ()=>{ player.boost = 5; });
+
+  // زر البداية
+  document.getElementById('startBtn').addEventListener('click', ()=>{
+    if(!running){ running = true; lastTime = performance.now(); score = 0; speed = 6; player.x = 180; player.y = canvas.height/2 - 80; player.vy = 0; platforms.length=0; obstacles.length=0; coins.length=0; camera.x=0; for(let i=0;i<3;i++) generateChunk(i*2000); requestAnimationFrame(loop); document.getElementById('startBtn').textContent='أوقف'; }
+    else{ running=false; document.getElementById('startBtn').textContent='ابدأ'; }
+  });
+
+  // ضبط أول وضعية للاعب
+  player.y = canvas.height/2 - 80;
+
+  // دعم اللمس العام (نقرة للقفز)
+  canvas.addEventListener('touchstart', (e)=>{ e.preventDefault(); if(player.onGround) player.vy = -14; });
+
+  // تحسينات: رسم كل 60ms على الأقل لو لم تكن اللعبة تعمل
+  setInterval(()=>{ if(!running) draw(); }, 200);
+
+  // رسائل مساعدة بسيطة بالكونسول
+  console.log('اللعبة جاهزة — افتح الملف على متصفحك واضغط ابدأ');
+  </script>
+</body>
+</html>
